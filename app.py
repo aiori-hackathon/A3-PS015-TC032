@@ -638,6 +638,10 @@ PLAIN = {
            "Pause big downloads or streams, and ask the provider if the slowdown happens at certain hours."),
     "R7": ("Everything we checked looks healthy.",
            "If it still feels slow, repeat the test while the problem is actually happening."),
+    "R8": (
+    "Your network connection is experiencing unstable response times between your device and the router.",
+    "Check your Wi-Fi signal, move closer to the router, restart the router, or try a wired Ethernet connection."
+),
 }
 
 
@@ -696,22 +700,39 @@ health = calculate_health_score(
     score_stats.jitter_ms if score_stats else None,
     score_stats.loss_pct if score_stats else None,
 )
-
 if health["ready"]:
     score_col, grade_col = st.columns([1, 2])
     score_col.metric("Network Health Score", f'{health["score"]}/100')
-    grade_col.metric("Network Status", health["grade"])
+
+    # Reflect significant diagnosed faults in the displayed network status.
+    major_fault_rules = {"R1", "R2", "R4", "R5", "R6", "R8", "R-IF"}
+
+    display_grade = health["grade"]
+
+    if diag.status == "fault" and diag.rule_id in major_fault_rules:
+        display_grade = "Poor"
+
+    grade_col.metric("Network Status", display_grade)
+
     h1, h2, h3 = st.columns(3)
     h1.metric("Latency Score", health["breakdown"]["latency"])
     h2.metric("Jitter Score", health["breakdown"]["jitter"])
     h3.metric("Packet Loss Score", health["breakdown"]["packet_loss"])
+
     st.caption(
-        health["message"] + (
-            " Score uses busy-link measurements because congestion was detected."
-            if diag.rule_id == "R6" else
-            " Score is based on external latency, jitter and packet loss."
+        (
+            f"Network health is {display_grade.lower()} "
+            f"({health['score']}/100). "
+            if display_grade != health["grade"]
+            else health["message"] + " "
+        )
+        + (
+            "Score uses busy-link measurements because congestion was detected."
+            if diag.rule_id == "R6"
+            else "Score is based on external latency, jitter and packet loss."
         )
     )
+
 else:
     st.info(
         "A numeric health score is unavailable because the required external latency/jitter "

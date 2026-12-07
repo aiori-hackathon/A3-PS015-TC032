@@ -1,4 +1,3 @@
-
 """Explainable, rule-based diagnosis engine.
 
 Every rule records its evidence, state and confidence.
@@ -36,6 +35,7 @@ class Thresholds:
     dns_fail_ratio: float = 0.5
     dns_slow_ms: float = 300.0
     latency_high_ms: float = 150.0
+    jitter_high_ms: float = 30.0
     congestion_latency_ratio: float = 2.0
     congestion_latency_abs_ms: float = 30.0
     congestion_jitter_ratio: float = 2.0
@@ -110,6 +110,11 @@ ADDITIONAL_TESTS = {
         "Repeat the test at another time of day.",
         "Run the busy-link test to check whether delay grows under load.",
         "Ping a second external target.",
+    ],
+    "R8": [
+        "Repeat the test using a wired Ethernet connection and compare jitter.",
+        "Pause downloads, streaming and other heavy network activity, then test again.",
+        "Compare results against a second external target.",
     ],
     "R6": [
         "Repeat the busy-link test a few times; congestion hints should appear again.",
@@ -482,6 +487,88 @@ def diagnose(bundle: EvidenceBundle, th: Optional[Thresholds] = None) -> Diagnos
                        f"Median {ext.median_ms} ms (limit {th.latency_high_ms:.0f} ms).")
         )
 
+    # R8: High jitter (unstable response times)
+    print(
+    "R8 DEBUG:",
+    "external_replies =", ext_replies,
+    "external_jitter =", ext.jitter_ms if ext else None,
+    "threshold =", th.jitter_high_ms,
+    "received =", ext.received if ext else None,
+    "sent =", ext.sent if ext else None,
+)
+    if not ext_replies or router_down or interface_disconnected:
+        rules.append(
+            RuleResult("R8", "High jitter", "not evaluated",
+                       "No usable external jitter measurement.")
+        )
+    elif ext.jitter_ms is not None and ext.jitter_ms > th.jitter_high_ms:
+        router_jitter_known = router_ok and router.jitter_ms is not None
+        local_jitter = router_jitter_known and router.jitter_ms > th.jitter_high_ms
+
+        if local_jitter:
+            label = "High jitter on local network (device / Wi-Fi / router segment)"
+            explanation = (
+                f"External jitter is {ext.jitter_ms} ms and router jitter is "
+                f"{router.jitter_ms} ms. The instability is already present on the "
+                "local segment, so check the device-to-router connection first. "
+                "The measurements cannot identify a specific cable or Wi-Fi fault."
+            )
+        elif router_jitter_known:
+            label = "High jitter beyond the router"
+            explanation = (
+                f"External jitter is {ext.jitter_ms} ms, while router jitter is "
+                f"{router.jitter_ms} ms. The local gateway is comparatively stable, "
+                "so the variation appears after the router (upstream path or target). "
+                "This does not by itself prove an ISP fault."
+            )
+        else:
+            label = "High jitter (location not isolated)"
+            explanation = (
+                f"External jitter is {ext.jitter_ms} ms, above the "
+                f"{th.jitter_high_ms:.0f} ms limit. Router jitter was unavailable, "
+                "so the tool cannot isolate whether the instability is local or upstream."
+            )
+
+        evidence = [_probe_line("External target", ext)]
+        if router_ok:
+            evidence.append(_probe_line("Router", router))
+
+        findings["R8"] = Finding(
+            "R8",
+            label,
+            "Medium" if router_jitter_known else "Low",
+            explanation,
+            evidence,
+            [
+                f"External jitter {ext.jitter_ms} ms exceeds "
+                f"the {th.jitter_high_ms:.0f} ms limit."
+            ],
+        )
+        rules.append(
+            RuleResult(
+                "R8",
+                "High jitter",
+                "FIRED",
+                f"External jitter {ext.jitter_ms} ms > "
+                f"{th.jitter_high_ms:.0f} ms.",
+            )
+        )
+    else:
+        jitter_value = (
+            f"{ext.jitter_ms} ms"
+            if ext.jitter_ms is not None
+            else "n/a"
+        )
+        rules.append(
+            RuleResult(
+                "R8",
+                "High jitter",
+                "not fired",
+                f"External jitter {jitter_value} "
+                f"(limit {th.jitter_high_ms:.0f} ms).",
+            )
+        )
+
     # R6: Congestion hint
     baseline_bad = ext_ok and (
         (ext.median_ms or 0) > th.latency_high_ms
@@ -634,7 +721,7 @@ def diagnose(bundle: EvidenceBundle, th: Optional[Thresholds] = None) -> Diagnos
         primary = findings["R1"]
         others = []
     else:
-        order = ["R2", "R4", "R6", "R5", "R3"]
+        order = ["R2", "R4", "R6", "R8", "R5", "R3"]
         active = [findings[k] for k in order if k in findings]
         primary, others = (active[0], active[1:]) if active else (None, [])
 

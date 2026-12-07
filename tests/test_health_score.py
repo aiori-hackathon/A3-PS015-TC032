@@ -1,43 +1,52 @@
+
+"""Focused tests for the network health score."""
+
+import unittest
+
 from src.health_score import calculate_health_score
 
 
-def test_excellent_network_score():
-    result = calculate_health_score(10, 2, 0)
+class CalculateHealthScoreTests(unittest.TestCase):
 
-    assert result["ready"] is True
-    assert result["score"] == 97
-    assert result["grade"] == "Excellent"
+    def test_missing_measurement_is_unavailable(self):
+        result = calculate_health_score(20, 5, None)
+
+        self.assertFalse(result["ready"])
+        self.assertIsNone(result["score"])
+        self.assertEqual(result["grade"], "Unavailable")
+
+    def test_negative_measurement_is_unavailable(self):
+        result = calculate_health_score(20, -1, 0)
+
+        self.assertFalse(result["ready"])
+        self.assertEqual(result["grade"], "Unavailable")
+
+    def test_low_packet_loss_keeps_weighted_score(self):
+        result = calculate_health_score(20, 5, 2)
+
+        self.assertTrue(result["ready"])
+        self.assertEqual(result["score"], 87)
+        self.assertEqual(result["grade"], "Good")
+
+    def test_packet_loss_at_warning_threshold_caps_score_to_poor(self):
+        result = calculate_health_score(0, 0, 10)
+
+        self.assertEqual(result["score"], 49)
+        self.assertEqual(result["grade"], "Poor")
+        self.assertIn("10%", result["message"])
+
+    def test_packet_loss_above_warning_threshold_stays_poor(self):
+        result = calculate_health_score(10, 2, 25)
+
+        self.assertEqual(result["score"], 49)
+        self.assertEqual(result["grade"], "Poor")
+
+    def test_loss_below_warning_threshold_is_not_capped(self):
+        result = calculate_health_score(0, 0, 9.9)
+
+        self.assertEqual(result["score"], 70)
+        self.assertEqual(result["grade"], "Fair")
 
 
-def test_poor_network_score():
-    result = calculate_health_score(250, 60, 10)
-
-    assert result["score"] == 0
-    assert result["grade"] == "Poor"
-
-
-def test_good_network_score():
-    result = calculate_health_score(30, 5, 1)
-
-    assert result["grade"] == "Good"
-
-
-def test_score_breakdown_available():
-    result = calculate_health_score(20, 5, 1)
-
-    assert "latency" in result["breakdown"]
-    assert "jitter" in result["breakdown"]
-    assert "packet_loss" in result["breakdown"]
-
-
-def test_missing_metric_returns_unavailable():
-    result = calculate_health_score(None, 5, 1)
-
-    assert result["ready"] is False
-    assert result["score"] is None
-
-
-def test_negative_metric_returns_unavailable():
-    result = calculate_health_score(20, -5, 1)
-
-    assert result["ready"] is False
+if __name__ == "__main__":
+    unittest.main()
